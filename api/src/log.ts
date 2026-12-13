@@ -20,7 +20,9 @@ const ROUTINE_CODES = new Set(['JOB_COMPLETED', 'QUEUE_WAKE', 'QUEUE_WAKE_COALES
  * 2026 a 45-second "Send now" answered 202 and was sampled out. Ordinary requests answer in well under a second.
  */
 export const SLOW_REQUEST_MS = 2_000;
-const slow = (fields: Record<string, unknown>) => [fields.durationMs, fields.runtimeMs, fields.jobMs].some(ms => typeof ms === 'number' && ms >= SLOW_REQUEST_MS);
+const idle = (fields: Record<string, unknown>) => typeof fields.pollWaitMs === 'number' ? fields.pollWaitMs : 0;
+const slow = (fields: Record<string, unknown>) => [typeof fields.durationMs === 'number' ? fields.durationMs - idle(fields) : undefined, fields.runtimeMs, fields.jobMs]
+  .some(ms => typeof ms === 'number' && ms >= SLOW_REQUEST_MS);
 // Sample routine successes at the source, NOT whole invocations: a sampled-out request still logs every failure, and
 // a kept line carries its `sampleRate` so counts are estimated as 1/sampleRate lines each. A slow one is never sampled.
 function sampleRate(level: 'info' | 'warn' | 'error', fields: Record<string, unknown>) {

@@ -269,7 +269,9 @@ function logRequest(c: Ctx, durationMs: number, startMono: number, retiringRoute
   const notice = retiringRoutes.get(c.req.method + ' ' + route);
   const noticeDay = notice ? new Date().toISOString().slice(0, 10) : undefined;
   if (notice && noticeDay) noticeResponse(c, notice, workspace || c.get('rateLimitedWorkspace'), noticeDay);
-  const activeMs = Math.max(0, durationMs - (c.get('pollWaitMs') ?? 0));
+  // A long poll's idle wait (GET /v1/inboxes/{id}/messages?wait=30) is not latency: the line carries it as pollWaitMs, and
+  // slow, sampling (log.ts) and the nightly report's p95 use the time spent working.
+  const pollWaitMs = c.get('pollWaitMs') ?? 0, activeMs = Math.max(0, durationMs - pollWaitMs);
   const periodic = c.get('probe');
   if (periodic) {
     countProbe(periodic, { status, durationMs: activeMs, code, databaseCode: failure?.databaseCode });
@@ -279,7 +281,7 @@ function logRequest(c: Ctx, durationMs: number, startMono: number, retiringRoute
   }
   countRequest({ route, method: c.req.method, status, durationMs: activeMs, workspace: workspace || undefined, code, databaseCode: failure?.databaseCode });
   log(status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info', {
-    event: 'request', requestId: c.get('requestId'), route, method: c.req.method, status, durationMs, slow: durationMs >= SLOW_REQUEST_MS || undefined,
+    event: 'request', requestId: c.get('requestId'), route, method: c.req.method, status, durationMs, pollWaitMs: pollWaitMs || undefined, slow: activeMs >= SLOW_REQUEST_MS || undefined,
     ...(noticeDay && { deprecationDay: noticeDay, deprecationEvent: 'attempt' }),
     ...(failure?.mcpStale ? { protocolEra: 'legacy', staleReason: failure.mcpStale } : {}),
     code, field: failure?.field, reason: failure?.reason, steps: failure?.steps, databaseCode: failure?.databaseCode, attachment: failure?.attachmentTypes,

@@ -33582,6 +33582,11 @@ describe('SIMULATED SES: real SDK transport and direct event fanout', () => {
         return entry;
       };
       await seen(await request('GET', '/v1/emails?limit=1', reader.secret), { route: '/v1/emails', method: 'GET', code: undefined, workspace: wid, principal: 'apiKey', sampleRate: 0.1, level: 'info' });
+      // A long poll that waited out its timer is idle, not slow: the line carries the wait, is sampled like any success,
+      // and the nightly report's p95 subtracts it (it once read a wait=30 poll as a 30-second request).
+      const inbox = ok(await local('POST', '/v1/inboxes', { type: 'sandbox' }), 201);
+      const poll = await seen(await local('GET', `/v1/inboxes/${inbox.id}/messages?wait=2`), { route: '/v1/inboxes/:id/messages', status: 200, slow: undefined, sampleRate: 0.1 });
+      assert.ok(poll.pollWaitMs >= 1_500 && poll.durationMs >= poll.pollWaitMs && poll.durationMs - poll.pollWaitMs < 2_000, JSON.stringify(poll));
       const lookup = await request('GET', `/v1/emails/${encodeURIComponent(email)}`, reader.secret);
       assert.ok(lookup.status >= 400 && lookup.status < 500, diagnostic(lookup));
       await seen(lookup, { route: '/v1/emails/:id', code: lookup.body.error.code, workspace: wid, principal: 'apiKey', level: 'warn' });
