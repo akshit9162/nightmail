@@ -8926,7 +8926,11 @@ describe('Hosted MCP OAuth and tools', () => {
 
     const missed = await simulate(a, 'While disconnected');
     const resumed = await open(inboxKey, {}, { cursor: checkpoint.params.cursor });
-    assert.equal((await resumed.next())!.params.truncated, false);
+    const resumedActive = (await resumed.next())!;
+    assert.equal(resumedActive.params.truncated, false);
+    // Its active cursor stops short of the backlog it has yet to send: a client that drops now and comes back from it
+    // still gets the missed mail.
+    assert.deepEqual((await poll(inboxKey, {}, resumedActive.params.cursor)).events.map((e: Json) => e.data.messageId), [missed]);
     const replay = (await resumed.next())!;
     assert.deepEqual([replay.method, replay.params.data.messageId], ['notifications/events/event', missed]);
     const gap = await poll(inboxKey, {}, checkpoint.params.cursor);

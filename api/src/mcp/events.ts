@@ -226,11 +226,12 @@ async function stream(credential: EventsCredential, runtime: Runtime, request: R
   const { workspaceId, holder } = await credential.holder(runtime, args.workspace);
   const lease = await openLease(runtime, workspaceId, holder);
   // The first read checks the subscription before anything is sent: refused, the request fails and no stream opens. From
-  // a live cursor it is also the backlog the stream starts with.
-  let position: string, truncated = false, backlog: LogEvent[] = [];
+  // a live cursor it is also the backlog the stream starts with. `active` checkpoints where the client resumed from, not
+  // past the backlog: each backlog event carries its own cursor, so a client that drops mid-backlog loses nothing.
+  let position: string, checkpoint: string, truncated = false, backlog: LogEvent[] = [];
   try {
-    if (!cursor || stale(cursor, maxAgeMs)) { position = (await read(credential, runtime, args, undefined, 0, 1)).cursor; truncated = cursor !== null; }
-    else { const first = await read(credential, runtime, args, cursor.seq, 0, STREAM_PAGE); backlog = first.events; position = first.cursor; }
+    if (!cursor || stale(cursor, maxAgeMs)) { position = checkpoint = (await read(credential, runtime, args, undefined, 0, 1)).cursor; truncated = cursor !== null; }
+    else { const first = await read(credential, runtime, args, cursor.seq, 0, STREAM_PAGE); backlog = first.events; position = first.cursor; checkpoint = backlog.length ? cursor.seq : position; }
   } catch (error) { await closeLease(runtime, lease).catch(() => {}); throw error; }
 
   const encoder = new TextEncoder(), { readable, writable } = new TransformStream<Uint8Array, Uint8Array>(), writer = writable.getWriter();
@@ -243,7 +244,7 @@ async function stream(credential: EventsCredential, runtime: Runtime, request: R
   const deadline = Math.min(Date.now() + STREAM_MS, credential.expiresAt ?? Infinity);
   const run = async (worker: Runtime) => {
     try {
-      await notify('notifications/events/active', { cursor: mint(position), truncated, heartbeatMs });
+      await notify('notifications/events/active', { cursor: mint(checkpoint), truncated, heartbeatMs });
       for (const item of backlog) await notify('notifications/events/event', occurrence(item, true));
       while (!stop.signal.aborted && deadline - Date.now() >= 1000) {
         // Its lease is gone: a newer stream of the same credential took its place (openLease).
